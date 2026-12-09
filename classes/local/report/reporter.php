@@ -1394,8 +1394,8 @@ class reporter {
             WHERE  u.id = ? AND
                    toa.active = 1";
 
-        $results = $DB->get_records_sql($sql, [$userid]);
-        if (empty($results)) {
+        $rs = $DB->get_recordset_sql($sql, [$userid]);
+        if (!$rs->valid()) {
             return null;
         }
 
@@ -1403,19 +1403,20 @@ class reporter {
         $divisions = [];
         $units = [];
 
-        foreach ($results as $result) {
-            if (!empty($result->stream) && !in_array($result->stream, $streams)) {
-                $streams[] = $result->stream;
+        foreach ($rs as $record) {
+            if (!empty($record->stream) && !in_array($record->stream, $streams)) {
+                $streams[] = $record->stream;
             }
 
-            if (!empty($result->division) && !in_array($result->division, $divisions)) {
-                $divisions[] = $result->division;
+            if (!empty($record->division) && !in_array($record->division, $divisions)) {
+                $divisions[] = $record->division;
             }
 
-            if (!empty($result->unit) && !in_array($result->unit, $units)) {
-                $units[] = $result->unit;
+            if (!empty($record->unit) && !in_array($record->unit, $units)) {
+                $units[] = $record->unit;
             }
         }
+        $rs->close();
 
         return (object) [
             'stream' => implode(', ', $streams),
