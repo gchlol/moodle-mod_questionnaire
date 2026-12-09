@@ -532,6 +532,12 @@ class reporter {
         foreach ($identityfields as $field) {
             $columns[] = \core_user\fields::get_display_name($field);
         }
+        // GCHLOL: Add hierarchy column names.
+        $hierarchyfields = $this->get_hierarchy_fields();
+        foreach ($hierarchyfields as $field) {
+            $columns[] = get_string($field, 'questionnaire');
+        }
+
         $nbinfocols = count($columns);
 
         $idtocsvmap = [
@@ -776,6 +782,14 @@ class reporter {
                 }
                 foreach ($identityfields as $field) {
                     $responserow->{$field} = $customfields->{$field};
+                }
+            }
+
+            // GCHLOL: Add hierarchy data.
+            if (!empty($hierarchyfields)) {
+                $hierarchydata = self::get_user_hierarchy($responserow->userid);
+                foreach ($hierarchyfields as $field) {
+                    $responserow->$field = $hierarchydata->$field ?? '';
                 }
             }
 
@@ -1250,6 +1264,10 @@ class reporter {
         foreach ($identityfields as $field) {
             array_push($positioned, $resprow->$field);
         }
+        // GCHLOL: Add hierarchy fields.
+        foreach ($this->get_hierarchy_fields() as $field) {
+            array_push($positioned, $resprow->$field ?? '');
+        }
 
         for ($c = $nbinfocols; $c < $numrespcols; $c++) {
             if (isset($row[$c])) {
@@ -1338,5 +1356,71 @@ class reporter {
         $userfieldsarr = \core_user\fields::get_name_fields();
         $userfieldsarr = array_merge($userfieldsarr, ['username', 'department', 'institution', 'idnumber']);
         return $userfieldsarr;
+    }
+
+    /**
+     * GCHLOL: Gets the hierarchy fields used for organisational structure.
+     *
+     * @return array
+     */
+    protected function get_hierarchy_fields(): array {
+        if ($this->questionnaire->respondenttype() == 'anonymous') {
+            return [];
+        }
+
+        return ['stream', 'division', 'unit'];
+    }
+
+    /**
+     * GCHLOL: Gets the user's hierarchy fields from organisation hierarchy.
+     *
+     * @param int $userid The user's ID.
+     * @return stdClass|null
+     */
+    public static function get_user_hierarchy(int $userid): ?\stdClass {
+        global $DB;
+
+        $sql = "
+            SELECT toa.id,
+                   assign.paydiv1name AS stream,
+                   position.division1name AS division,
+                   position.unitname AS unit
+
+            FROM   {user} u
+                   JOIN {" . \tool_organisation\persistent\assignment::TABLE . "} toa ON u.id = toa.userid
+                   JOIN {" . \tool_organisation\persistent\assignment_metadata::TABLE . "} assign ON toa.id = assign.assignid
+                   JOIN {" . \tool_organisation\persistent\position_metadata::TABLE . "} position ON position.positionid = toa.positionid
+                                                                 
+            WHERE  u.id = ? AND
+                   toa.active = 1";
+
+        $results = $DB->get_records_sql($sql, [$userid]);
+        if (empty($results)) {
+            return null;
+        }
+
+        $streams = [];
+        $divisions = [];
+        $units = [];
+
+        foreach ($results as $result) {
+            if (!empty($result->stream) && !in_array($result->stream, $streams)) {
+                $streams[] = $result->stream;
+            }
+
+            if (!empty($result->division) && !in_array($result->division, $divisions)) {
+                $divisions[] = $result->division;
+            }
+
+            if (!empty($result->unit) && !in_array($result->unit, $units)) {
+                $units[] = $result->unit;
+            }
+        }
+
+        return (object) [
+            'stream' => implode(', ', $streams),
+            'division' => implode(', ', $divisions),
+            'unit' => implode(', ', $units),
+        ];
     }
 }

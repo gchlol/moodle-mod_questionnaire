@@ -768,3 +768,8 @@ $string['yesno'] = 'Yes/No';
 $string['yesno_help'] = 'Simple Yes/No question.';
 $string['yourresponse'] = 'View your response(s)';
 $string['yourresponses'] = 'View your response(s)';
+
+// GCHLOL: Add custom language strings.
+$string['stream'] = 'Stream';
+$string['division'] = 'Division';
+$string['unit'] = 'Unit';
