@@ -416,97 +416,43 @@ final class questionnaire_responses_test extends \advanced_testcase {
         $this->assertEmpty(array_intersect($page0, $page1));
     }
 
-    // Tests for count_distinct_responders().
-
     /**
-     * Asserts count_distinct_responders() counts each user once regardless of how many responses they have.
+     * Asserts count_distinct_responders_for_instance() counts each user once, only for that instance and the given groups.
      *
-     * @covers \mod_questionnaire\local\response\questionnaire_responses::count_distinct_responders
+     * @covers \mod_questionnaire\local\response\questionnaire_responses::count_distinct_responders_for_instance
      */
-    public function test_count_distinct_responders_counts_unique_users(): void {
+    public function test_count_distinct_responders_for_instance(): void {
         global $DB;
         $this->resetAfterTest();
-        $this->setAdminUser();
 
         $generator = $this->getDataGenerator();
         $course = $generator->create_course();
-        $questionnaire = $generator->get_plugin_generator('mod_questionnaire')
-            ->create_instance(['course' => $course->id]);
+        $qgen = $generator->get_plugin_generator('mod_questionnaire');
+        $questionnaire = $qgen->create_instance(['course' => $course->id]);
+        $other = $qgen->create_instance(['course' => $course->id]);
 
-        $u1 = $generator->create_user();
-        $u2 = $generator->create_user();
-        $u3 = $generator->create_user();
+        $this->assertSame(0, questionnaire_responses::count_distinct_responders_for_instance($questionnaire->id()));
 
-        // User u1 has two responses; should still count once.
-        $DB->insert_record('questionnaire_response', (object)[
-            'questionnaireid' => $questionnaire->id(),
-            'userid' => $u1->id, 'submitted' => time(), 'complete' => 'y', 'grade' => 0,
-        ]);
-        $DB->insert_record('questionnaire_response', (object)[
-            'questionnaireid' => $questionnaire->id(),
-            'userid' => $u1->id, 'submitted' => time(), 'complete' => 'n', 'grade' => 0,
-        ]);
-        $DB->insert_record('questionnaire_response', (object)[
-            'questionnaireid' => $questionnaire->id(),
-            'userid' => $u2->id, 'submitted' => time(), 'complete' => 'y', 'grade' => 0,
-        ]);
-        $DB->insert_record('questionnaire_response', (object)[
-            'questionnaireid' => $questionnaire->id(),
-            'userid' => $u3->id, 'submitted' => time(), 'complete' => 'y', 'grade' => 0,
-        ]);
-
-        $this->assertSame(3, $questionnaire->responses()->count_distinct_responders());
-    }
-
-    /**
-     * Asserts count_distinct_responders() restricts the count to members of the given groups.
-     *
-     * @covers \mod_questionnaire\local\response\questionnaire_responses::count_distinct_responders
-     */
-    public function test_count_distinct_responders_respects_group_filter(): void {
-        global $DB;
-        $this->resetAfterTest();
-        $this->setAdminUser();
-
-        $generator = $this->getDataGenerator();
-        $course = $generator->create_course();
-        $questionnaire = $generator->get_plugin_generator('mod_questionnaire')
-            ->create_instance(['course' => $course->id]);
-
-        $u1 = $generator->create_user();
-        $u2 = $generator->create_user();
-        $u3 = $generator->create_user();
-
-        foreach ([$u1, $u2, $u3] as $u) {
+        $u1 = $generator->create_and_enrol($course);
+        $u2 = $generator->create_and_enrol($course);
+        $u3 = $generator->create_and_enrol($course);
+        foreach ([[$u1, 'y'], [$u1, 'n'], [$u2, 'n'], [$u3, 'y']] as [$u, $complete]) {
             $DB->insert_record('questionnaire_response', (object)[
                 'questionnaireid' => $questionnaire->id(),
-                'userid' => $u->id, 'submitted' => time(), 'complete' => 'y', 'grade' => 0,
+                'userid' => $u->id, 'submitted' => time(), 'complete' => $complete, 'grade' => 0,
             ]);
         }
-
+        $DB->insert_record('questionnaire_response', (object)[
+            'questionnaireid' => $other->id(),
+            'userid' => $u1->id, 'submitted' => time(), 'complete' => 'y', 'grade' => 0,
+        ]);
         $group = $generator->create_group(['courseid' => $course->id]);
-        $DB->insert_record('groups_members', (object)['groupid' => $group->id, 'userid' => $u1->id]);
-        $DB->insert_record('groups_members', (object)['groupid' => $group->id, 'userid' => $u2->id]);
+        $generator->create_group_member(['groupid' => $group->id, 'userid' => $u1->id]);
+        $generator->create_group_member(['groupid' => $group->id, 'userid' => $u2->id]);
 
-        $this->assertSame(2, $questionnaire->responses()->count_distinct_responders([$group->id]));
-        $this->assertSame(3, $questionnaire->responses()->count_distinct_responders());
-    }
-
-    /**
-     * Asserts count_distinct_responders() returns zero when no responses exist.
-     *
-     * @covers \mod_questionnaire\local\response\questionnaire_responses::count_distinct_responders
-     */
-    public function test_count_distinct_responders_returns_zero_when_empty(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-
-        $generator = $this->getDataGenerator();
-        $course = $generator->create_course();
-        $questionnaire = $generator->get_plugin_generator('mod_questionnaire')
-            ->create_instance(['course' => $course->id]);
-
-        $this->assertSame(0, $questionnaire->responses()->count_distinct_responders());
+        $this->assertSame(3, questionnaire_responses::count_distinct_responders_for_instance($questionnaire->id()));
+        $this->assertSame(2, questionnaire_responses::count_distinct_responders_for_instance($questionnaire->id(), [$group->id]));
+        $this->assertSame(1, questionnaire_responses::count_distinct_responders_for_instance($other->id()));
     }
 
     // Tests for response_select_max_sec().
@@ -883,5 +829,45 @@ final class questionnaire_responses_test extends \advanced_testcase {
             'response' => '0',
         ]);
         $this->assertNull($questionnaire->responses()->first_incomplete_section($rid));
+    }
+
+    // Tests for response_insert().
+
+    /**
+     * An unsaved response object built from app data is saved under the newly created response header.
+     *
+     * @covers \mod_questionnaire\local\response\questionnaire_responses::response_insert
+     */
+    public function test_response_insert_saves_app_response_under_new_header(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = $this->getDataGenerator()->get_plugin_generator('mod_questionnaire');
+        $questionnaire = $generator->create_test_questionnaire(
+            $this->getDataGenerator()->create_course(),
+            QUESTEXT,
+            ['content' => 'Enter some text']
+        );
+        $questions = $questionnaire->questions();
+        $question = reset($questions);
+        $student = $this->getDataGenerator()->create_user();
+        $this->setUser($student);
+
+        $responses = $questionnaire->responses();
+        $response = $responses->build_response_from_appdata(
+            (object)['response_' . QUESTEXT . '_' . $question->id() => 'Hello'],
+            1
+        );
+        $response->sec = 1;
+        $rid = $responses->response_insert($response, (int)$student->id);
+
+        $this->assertGreaterThan(0, $rid);
+        $this->assertSame($rid, $response->id());
+        $this->assertSame('Hello', $DB->get_field(
+            'questionnaire_response_text',
+            'response',
+            ['responseid' => $rid, 'questionid' => $question->id()]
+        ));
+        $this->assertFalse($DB->record_exists('questionnaire_response_text', ['responseid' => 0]));
     }
 }
